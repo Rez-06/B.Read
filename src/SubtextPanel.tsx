@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import TranscriptImport from "./TranscriptImport";
 
 type Entry = {
   id: number;
@@ -141,7 +142,16 @@ export default function SubtextPanel({
       setError(String(err));
     }
   }
-
+    async function pin(e: Entry) {
+    if (docKey === null) return;
+    try {
+      await invoke("subtext_pin_page", { docKey, id: e.id, newPage: current + 1 });
+      setError(null);
+      await reload();
+    } catch (err) {
+      setError(String(err));
+    }
+  }
   const needle = filter.trim().toLowerCase();
   const shown = entries.filter(
     (e) => e.kind === tab && (!needle || e.body.toLowerCase().includes(needle)),
@@ -181,7 +191,14 @@ export default function SubtextPanel({
           Notes
         </button>
       </div>
-
+            {tab === "transcript" && (
+        <TranscriptImport
+          docKey={docKey}
+          current={current}
+          pageCount={pageCount}
+          onDone={reload}
+        />
+      )}
       <div style={{ padding: "0 8px 8px" }}>
         <input
           value={filter}
@@ -270,6 +287,18 @@ export default function SubtextPanel({
                   {e.seconds !== null ? `${fmt(e.seconds)} · ` : ""}page {e.page}
                 </span>
                 <span style={{ display: "flex", gap: 10 }}>
+                                    {e.kind === "transcript" && (
+                    <span
+                      title="Move this entry, and the following ones on the same page, to the page you're viewing"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        pin(e);
+                      }}
+                      style={{ cursor: "pointer" }}
+                    >
+                      ⇥
+                    </span>
+                  )}
                   <span
                     title="Edit"
                     onClick={(ev) => {
@@ -333,3 +362,4 @@ export default function SubtextPanel({
     </div>
   );
 }
+

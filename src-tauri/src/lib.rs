@@ -91,6 +91,7 @@ pub fn run() {
             pdf::document_outline,
             subtext::subtext_list,
             subtext::subtext_add,
+            subtext::subtext_add_many,
             subtext::subtext_delete,
             subtext::file_fingerprint,
             subtext::subtext_adopt,
@@ -99,7 +100,9 @@ pub fn run() {
             subtext::highlight_add,
             subtext::highlight_delete,
             subtext::session_load,
-            subtext::session_save
+            subtext::session_save,
+            subtext::read_text_file,
+            subtext::subtext_pin_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -25,6 +25,13 @@ function baseName(path: string) {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+function friendly(e: unknown): string {
+  const s = String(e);
+  if (s.includes("NotFound")) return "file not found (moved, renamed or deleted?)";
+  if (s.includes("PermissionDenied")) return "no permission to read this file";
+  return s;
+}
+
 function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -94,7 +101,7 @@ function App() {
           })
           .catch((e) => setError(`${baseName(path)}: could not identify file (${e})`));
       } catch (e) {
-        setError(`${baseName(path)}: ${e}`);
+                setError(`${baseName(path)}: ${friendly(e)}`);
       }
     }
   }

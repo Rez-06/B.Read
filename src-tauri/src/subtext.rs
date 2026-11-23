@@ -277,3 +277,122 @@ pub fn session_save(value: String, db: State<'_, SubtextDb>) -> Result<(), Strin
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+#[derive(serde::Deserialize)]
+pub struct NewEntry {
+    kind: String,
+    page: i64,
+    seconds: Option<i64>,
+    body: String,
+}
+
+/// Adds many entries in one transaction (used by transcript import).
+#[tauri::command]
+pub fn subtext_add_many(
+    doc_key: String,
+    items: Vec<NewEntry>,
+    db: State<'_, SubtextDb>,
+) -> Result<usize, String> {
+    if items.len() > 5000 {
+        return Err("too many entries (max 5000)".into());
+    }
+    let mut conn = db.0.lock().map_err(|e| e.to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut added = 0usize;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO subtext (doc_key, kind, page, seconds, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|e| e.to_string())?;
+        for item in items {
+            if item.kind != "transcript" && item.kind != "note" {
+                continue;
+            }
+            let body = item.body.trim();
+            if body.is_empty() {
+                continue;
+            }
+            stmt.execute(params![doc_key, item.kind, item.page, item.seconds, body])
+                .map_err(|e| e.to_string())?;
+            added += 1;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(added)
+}
+
+/// Reads a small text file (UTF-8, or UTF-16 with a byte-order mark).
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if meta.len() > 5 * 1024 * 1024 {
+        return Err("file is larger than 5 MB".into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes[..]);
+        String::from_utf8_lossy(body).into_owned()
+    };
+    Ok(text)
+}
+
+/// Moves this transcript entry, and the following entries (in time order) that share its
+/// current page, to `new_page`. Returns how many entries moved.
+#[tauri::command]
+pub fn subtext_pin_page(
+    doc_key: String,
+    id: i64,
+    new_page: i64,
+    db: State<'_, SubtextDb>,
+) -> Result<usize, String> {
+    if new_page < 1 {
+        return Err("bad page number".into());
+    }
+    let mut conn = db.0.lock().map_err(|e| e.to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let rows: Vec<(i64, i64)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, page FROM subtext
+                 WHERE doc_key = ?1 AND kind = 'transcript'
+                 ORDER BY (seconds IS NULL), seconds, id",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map(params![doc_key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .map_err(|e| e.to_string())?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+    let start = rows
+        .iter()
+        .position(|(row_id, _)| *row_id == id)
+        .ok_or("entry not found")?;
+    let old_page = rows[start].1;
+    let mut moved = 0usize;
+    for (row_id, page) in rows.iter().skip(start) {
+        if *page != old_page {
+            break;
+        }
+        tx.execute(
+            "UPDATE subtext SET page = ?1 WHERE id = ?2",
+            params![new_page, row_id],
+        )
+        .map_err(|e| e.to_string())?;
+        moved += 1;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(moved)
+}
