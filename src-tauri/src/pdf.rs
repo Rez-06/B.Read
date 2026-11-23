@@ -338,3 +338,70 @@ pub fn document_outline(
     walk_outline(entry.document.bookmarks().root(), 0, &mut out);
     Ok(out)
 }
+
+fn same_file(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a.eq_ignore_ascii_case(b),
+    }
+}
+
+/// Writes a NEW pdf with the stored highlights drawn into the pages. The original is never modified.
+#[tauri::command]
+pub fn export_with_highlights(
+    id: u32,
+    doc_key: String,
+    out_path: String,
+    registry: State<'_, DocRegistry>,
+    db: State<'_, crate::subtext::SubtextDb>,
+) -> Result<usize, String> {
+    let src = {
+        let docs = registry.docs.lock().map_err(|e| e.to_string())?;
+        docs.get(&id).ok_or("document is not open")?.path.clone()
+    };
+    if same_file(&src, &out_path) {
+        return Err("Choose a new file name: the original is never overwritten.".into());
+    }
+    let highlights = crate::subtext::highlights_for(&db, &doc_key)?;
+    if highlights.is_empty() {
+        return Err("This document has no highlights to export.".into());
+    }
+
+    // Group by page so each page is opened and edited once.
+    let mut by_page: std::collections::BTreeMap<i64, Vec<([f32; 4], String)>> =
+        std::collections::BTreeMap::new();
+    for (page, rects, color) in highlights {
+        for r in rects {
+            by_page.entry(page).or_default().push((r, color.clone()));
+        }
+    }
+
+    // A separate copy of the document, so the one on screen is untouched.
+    let document = pdfium()?
+        .load_pdf_from_file(&src, None)
+        .map_err(|e| e.to_string())?;
+    let pages = document.pages();
+    let mut count = 0usize;
+    for (page_index, items) in &by_page {
+        let mut page = pages.get(*page_index as _).map_err(|e| e.to_string())?;
+        let page_height = page.height().value;
+        for ([left, top, width, height], color) in items {
+            let (r, g, b, a) = match color.as_str() {
+                "green" => (80, 220, 120, 90),
+                "pink" => (255, 105, 180, 90),
+                "blue" => (80, 160, 255, 90),
+                _ => (255, 213, 0, 100), // yellow
+            };
+            let bottom = page_height - (top + height);
+            let rect = PdfRect::new_from_values(bottom, *left, bottom + height, left + width);
+            page.objects_mut()
+                .create_path_object_rect(rect, None, None, Some(PdfColor::new(r, g, b, a)))
+                .map_err(|e| e.to_string())?;
+            count += 1;
+        }
+        page.regenerate_content().map_err(|e| e.to_string())?;
+    }
+    document.save_to_file(&out_path).map_err(|e| e.to_string())?;
+    eprintln!("[export] {count} highlight rectangles written to {out_path:?}");
+    Ok(count)
+}

@@ -396,3 +396,26 @@ pub fn subtext_pin_page(
     tx.commit().map_err(|e| e.to_string())?;
     Ok(moved)
 }
+
+/// (page index, rectangles, colour name) for every stored highlight of a document.
+pub fn highlights_for(
+    db: &SubtextDb,
+    doc_key: &str,
+) -> Result<Vec<(i64, Vec<[f32; 4]>, String)>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT page, rects, color FROM highlights WHERE doc_key = ?1 ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![doc_key], |r| {
+            let json: String = r.get(1)?;
+            Ok((
+                r.get::<_, i64>(0)?,
+                serde_json::from_str::<Vec<[f32; 4]>>(&json).unwrap_or_default(),
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let out = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    out
+}

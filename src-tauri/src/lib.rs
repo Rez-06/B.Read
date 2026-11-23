@@ -89,6 +89,7 @@ pub fn run() {
             pdf::page_matches,
             pdf::page_text,
             pdf::document_outline,
+            pdf::export_with_highlights,
             subtext::subtext_list,
             subtext::subtext_add,
             subtext::subtext_add_many,

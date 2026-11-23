@@ -91,6 +91,7 @@ export default function SearchBar({
     <div style={{ position: "relative", display: "flex", gap: 6, alignItems: "center" }}>
       <input
         type="search"
+        id="search-input"
         placeholder="Search…"
         value={text}
         onChange={(e) => setText(e.target.value)}

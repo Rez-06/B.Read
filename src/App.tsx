@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, Keyboard } from "lucide-react";
 import ContinuousView from "./ContinuousView";
 import IconButton from "./IconButton";
+import ExportButton from "./ExportButton";
+import ShortcutsHelp from "./ShortcutsHelp";
 import "./styles.css";
 
 type Tab = {
@@ -32,10 +34,17 @@ function friendly(e: unknown): string {
   return s;
 }
 
+function focusById(id: string) {
+  const el = document.getElementById(id) as HTMLInputElement | null;
+  el?.focus();
+  el?.select();
+}
+
 function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
   const tabsRef = useRef<Tab[]>([]);
   const activeRef = useRef<number | null>(null);
   const viewStates = useRef(new Map<number, ViewState>());
@@ -101,7 +110,7 @@ function App() {
           })
           .catch((e) => setError(`${baseName(path)}: could not identify file (${e})`));
       } catch (e) {
-                setError(`${baseName(path)}: ${friendly(e)}`);
+        setError(`${baseName(path)}: ${friendly(e)}`);
       }
     }
   }
@@ -159,6 +168,54 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // App-wide keyboard shortcuts.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      // Never reload the page: the Rust side would keep its documents open with no tabs.
+      if (e.key === "F5" || (e.ctrlKey && k === "r")) {
+        e.preventDefault();
+        return;
+      }
+      if (e.key === "F1") {
+        e.preventDefault();
+        setHelp((h) => !h);
+        return;
+      }
+      if (e.key === "Escape") {
+        setHelp(false);
+        return;
+      }
+      if (!e.ctrlKey || e.altKey) return;
+      if (k === "o") {
+        e.preventDefault();
+        pickPdfs();
+      } else if (k === "w") {
+        e.preventDefault();
+        if (activeRef.current !== null) closeTab(activeRef.current);
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        cycleTab(e.shiftKey ? -1 : 1);
+      } else if (k === "f") {
+        e.preventDefault();
+        focusById("search-input");
+      } else if (k === "g") {
+        e.preventDefault();
+        focusById("page-input");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function cycleTab(direction: number) {
+    const list = tabsRef.current;
+    if (list.length < 2) return;
+    const i = list.findIndex((t) => t.id === activeRef.current);
+    activate(list[(i + direction + list.length) % list.length].id);
+  }
+
   async function pickPdfs() {
     setError(null);
     const picked = await open({
@@ -190,15 +247,23 @@ function App() {
     <div className="app">
       <header className="titlebar">
         <span className="name">B.Read</span>
-        <IconButton label="Open PDF" wide onClick={pickPdfs}>
+        <IconButton label="Open PDF (Ctrl+O)" wide onClick={pickPdfs}>
           <FolderOpen size={16} strokeWidth={1.75} />
           <span>Open</span>
         </IconButton>
+        {active && active.docKey && (
+          <ExportButton docId={active.id} docKey={active.docKey} path={active.path} />
+        )}
         {active && (
           <span className="path" title={active.path}>
             {active.path}
           </span>
         )}
+        <span style={{ marginLeft: "auto" }}>
+          <IconButton label="Keyboard shortcuts (F1)" onClick={() => setHelp(true)}>
+            <Keyboard size={16} strokeWidth={1.75} />
+          </IconButton>
+        </span>
       </header>
       {tabs.length > 0 && (
         <nav className="tabs">
@@ -249,6 +314,7 @@ function App() {
           <p className="empty">Open a PDF to start.</p>
         )}
       </main>
+      {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
     </div>
   );
 }

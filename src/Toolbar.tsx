@@ -67,7 +67,8 @@ export default function Toolbar({
         min={1}
         max={pageCount}
         value={pageText}
-        title="Go to page"
+                title="Go to page"
+        id="page-input"
         onChange={(e) => onPageText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") onPageEnter();

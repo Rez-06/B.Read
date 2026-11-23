@@ -16,6 +16,8 @@ Stack: Tauri 2 + Rust, React + TypeScript, pdfium-render 0.9.5 (pdfium.dll in sr
 - Open files from outside: single-instance plugin; a second launch hands its PDF paths to the running window; launch arguments are picked up at startup. Installed build is offered in Windows "Open with" (bundle.fileAssociations for pdf).
 - Windows installer (NSIS) bundles pdfium.dll via bundle.resources; installed app tested with the source-tree DLL absent.
 - transcript import (.txt with optional # page N markers and times, and .srt), previewed before saving
+- pin transcript entries to the current page (⇥), moving the following entries that share the old page
+- keyboard shortcuts (Ctrl+O/W/Tab/F/G, F1 help screen); F5 and Ctrl+R blocked
 
 ## Architecture
 - Rust: src-tauri/src/pdf.rs (PDFium bound once in a OnceLock; DocRegistry = id -> open document; touch() recycles a document after 60 page touches), subtext.rs (SQLite: entries, highlights, session; file fingerprint), lib.rs (setup, single instance, launch args, commands).
