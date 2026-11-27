@@ -5,6 +5,9 @@ import {
   MessageSquareText,
   MoveHorizontal,
   PanelLeft,
+  StickyNote,
+  Strikethrough,
+  Underline,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -24,7 +27,11 @@ export default function Toolbar({
   hlColor,
   onHlColor,
   onHighlight,
+  onUnderline,
+  onStrike,
   onUnhighlight,
+  placingNote,
+  onToggleNote,
   hlMessage,
   showSubtext,
   onToggleSubtext,
@@ -45,7 +52,11 @@ export default function Toolbar({
   hlColor: string;
   onHlColor: (c: string) => void;
   onHighlight: () => void;
+  onUnderline: () => void;
+  onStrike: () => void;
   onUnhighlight: () => void;
+  placingNote: boolean;
+  onToggleNote: () => void;
   hlMessage: string | null;
   showSubtext: boolean;
   onToggleSubtext: () => void;
@@ -58,7 +69,7 @@ export default function Toolbar({
 }) {
   return (
     <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>
-      <IconButton label="Sidebar (pages and outline)" active={showThumbs} onClick={onToggleThumbs}>
+      <IconButton label="Thumbnails" active={showThumbs} onClick={onToggleThumbs}>
         <PanelLeft {...ICON} />
       </IconButton>
       <span className="sep" />
@@ -67,7 +78,7 @@ export default function Toolbar({
         min={1}
         max={pageCount}
         value={pageText}
-                title="Go to page"
+        title="Go to page"
         id="page-input"
         onChange={(e) => onPageText(e.target.value)}
         onKeyDown={(e) => {
@@ -82,9 +93,22 @@ export default function Toolbar({
       <IconButton label="Highlight selection" keepSelection onClick={onHighlight}>
         <Highlighter {...ICON} />
       </IconButton>
+      <IconButton label="Underline selection" keepSelection onClick={onUnderline}>
+        <Underline {...ICON} />
+      </IconButton>
+      <IconButton label="Strike through selection" keepSelection onClick={onStrike}>
+        <Strikethrough {...ICON} />
+      </IconButton>
       <ColorPicker value={hlColor} onChange={onHlColor} />
-      <IconButton label="Remove highlight" keepSelection onClick={onUnhighlight}>
+      <IconButton label="Remove marks from selection" keepSelection onClick={onUnhighlight}>
         <Eraser {...ICON} />
+      </IconButton>
+      <IconButton
+        label="Add a sticky note (then click on the page)"
+        active={placingNote}
+        onClick={onToggleNote}
+      >
+        <StickyNote {...ICON} />
       </IconButton>
       {hlMessage && <span style={{ color: "var(--danger)" }}>{hlMessage}</span>}
       <span className="sep" />

@@ -280,3 +280,18 @@ select {
 .color-picker .tip[aria-expanded="true"]::after {
   display: none; /* no tooltip over the open palette */
 }
+
+/* Recent files list */
+.recent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.recent-row:hover {
+  background: var(--bg-control);
+}

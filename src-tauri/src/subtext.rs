@@ -419,3 +419,166 @@ pub fn highlights_for(
     let out = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
     out
 }
+fn ensure_recent_table(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS recent (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            path TEXT NOT NULL UNIQUE
+        )",
+        [],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// The 10 most recently opened files, newest first.
+#[tauri::command]
+pub fn recent_list(db: State<'_, SubtextDb>) -> Result<Vec<String>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_recent_table(&conn)?;
+    let mut stmt = conn
+        .prepare("SELECT path FROM recent ORDER BY id DESC LIMIT 10")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    let out = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    out
+}
+
+#[tauri::command]
+pub fn recent_add(path: String, db: State<'_, SubtextDb>) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_recent_table(&conn)?;
+    conn.execute("DELETE FROM recent WHERE path = ?1", params![path])
+        .map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO recent (path) VALUES (?1)", params![path])
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 20)",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn recent_remove(path: String, db: State<'_, SubtextDb>) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_recent_table(&conn)?;
+    conn.execute("DELETE FROM recent WHERE path = ?1", params![path])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn recent_clear(db: State<'_, SubtextDb>) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_recent_table(&conn)?;
+    conn.execute("DELETE FROM recent", []).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn ensure_pins_table(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pins (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            doc_key TEXT NOT NULL,
+            page INTEGER NOT NULL,
+            x REAL NOT NULL,
+            y REAL NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS pins_doc ON pins(doc_key);",
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct Pin {
+    id: i64,
+    /// 0-based page index
+    page: i64,
+    /// position in PDF points from the page's top-left corner
+    x: f64,
+    y: f64,
+    body: String,
+}
+
+#[tauri::command]
+pub fn pin_list(doc_key: String, db: State<'_, SubtextDb>) -> Result<Vec<Pin>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_pins_table(&conn)?;
+    let mut stmt = conn
+        .prepare("SELECT id, page, x, y, body FROM pins WHERE doc_key = ?1 ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![doc_key], |r| {
+            Ok(Pin {
+                id: r.get(0)?,
+                page: r.get(1)?,
+                x: r.get(2)?,
+                y: r.get(3)?,
+                body: r.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let out = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    out
+}
+
+#[tauri::command]
+pub fn pin_add(
+    doc_key: String,
+    page: i64,
+    x: f64,
+    y: f64,
+    body: String,
+    db: State<'_, SubtextDb>,
+) -> Result<(), String> {
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err("note is empty".into());
+    }
+    if body.len() > 20_000 {
+        return Err("note is too long".into());
+    }
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_pins_table(&conn)?;
+    conn.execute(
+        "INSERT INTO pins (doc_key, page, x, y, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![doc_key, page, x, y, body],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pin_update(id: i64, body: String, db: State<'_, SubtextDb>) -> Result<(), String> {
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err("note is empty".into());
+    }
+    if body.len() > 20_000 {
+        return Err("note is too long".into());
+    }
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_pins_table(&conn)?;
+    let changed = conn
+        .execute("UPDATE pins SET body = ?1 WHERE id = ?2", params![body, id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("note no longer exists".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pin_delete(id: i64, db: State<'_, SubtextDb>) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    ensure_pins_table(&conn)?;
+    conn.execute("DELETE FROM pins WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

@@ -205,8 +205,15 @@ export function useHighlights(docKey: string | null, scale: number) {
     }
   }, [scale, byPage, reload]);
 
-  return { byPage, add, remove };
+  return { byPage, add, remove, all: highlights };
 }
+
+const SOLID: Record<string, string> = {
+  yellow: "#ffd500",
+  green: "#50dc78",
+  pink: "#ff69b4",
+  blue: "#50a0ff",
+};
 
 export function HighlightOverlay({
   rects,
@@ -217,23 +224,46 @@ export function HighlightOverlay({
   color: string;
   scale: number; // CSS px per PDF point
 }) {
-  const fill = COLORS[color] ?? COLORS.yellow;
+  const style = color.startsWith("u:") ? "underline" : color.startsWith("s:") ? "strike" : "highlight";
+  const name = style === "highlight" ? color : color.slice(2);
+
   return (
     <>
-      {rects.map(([l, t, w, h], i) => (
-        <div
-          key={i}
-          style={{
-            position: "absolute",
-            left: l * scale,
-            top: t * scale,
-            width: w * scale,
-            height: h * scale,
-            background: fill,
-            pointerEvents: "none",
-          }}
-        />
-      ))}
+      {rects.map(([l, t, w, h], i) => {
+        if (style === "highlight") {
+          return (
+            <div
+              key={i}
+              style={{
+                position: "absolute",
+                left: l * scale,
+                top: t * scale,
+                width: w * scale,
+                height: h * scale,
+                background: COLORS[name] ?? COLORS.yellow,
+                pointerEvents: "none",
+              }}
+            />
+          );
+        }
+        const thickness = Math.max(1.5, h * scale * 0.07);
+        const lineTop =
+          style === "underline" ? (t + h * 0.88) * scale : (t + h * 0.52) * scale - thickness / 2;
+        return (
+          <div
+            key={i}
+            style={{
+              position: "absolute",
+              left: l * scale,
+              top: lineTop,
+              width: w * scale,
+              height: thickness,
+              background: SOLID[name] ?? SOLID.yellow,
+              pointerEvents: "none",
+            }}
+          />
+        );
+      })}
     </>
   );
 }

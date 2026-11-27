@@ -7,6 +7,7 @@ import ContinuousView from "./ContinuousView";
 import IconButton from "./IconButton";
 import ExportButton from "./ExportButton";
 import ShortcutsHelp from "./ShortcutsHelp";
+import RecentFiles from "./RecentFiles";
 import "./styles.css";
 
 type Tab = {
@@ -45,6 +46,7 @@ function App() {
   const [activeId, setActiveId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  const [recentVersion, setRecentVersion] = useState(0); // bumps to refresh the recent list
   const tabsRef = useRef<Tab[]>([]);
   const activeRef = useRef<number | null>(null);
   const viewStates = useRef(new Map<number, ViewState>());
@@ -96,8 +98,13 @@ function App() {
         if (view) viewStates.current.set(tab.id, view);
         tabsRef.current = [...tabsRef.current, tab];
         setTabs(tabsRef.current);
-        if (opts?.activate !== false) activate(tab.id);
-        else scheduleSave();
+        if (opts?.activate !== false) {
+          activate(tab.id);
+          // Files the user opened go to the recent list; session restores don't reorder it.
+          invoke("recent_add", { path }).catch(() => {});
+        } else {
+          scheduleSave();
+        }
 
         // Identify the document by its contents in the background.
         invoke<string>("file_fingerprint", { path })
@@ -112,6 +119,16 @@ function App() {
       } catch (e) {
         setError(`${baseName(path)}: ${friendly(e)}`);
       }
+    }
+  }
+
+  // Opening from the recent list: a file that can't be opened is dropped from the list.
+  async function openFromRecent(path: string) {
+    setError(null);
+    await openPaths([path]);
+    if (!tabsRef.current.some((t) => t.path === path)) {
+      await invoke("recent_remove", { path }).catch(() => {});
+      setRecentVersion((v) => v + 1);
     }
   }
 
@@ -238,6 +255,7 @@ function App() {
     if (wasActive) activate(next[Math.min(index, next.length - 1)]?.id ?? null);
     else scheduleSave();
     await invoke("close_pdf", { id });
+    if (next.length === 0) setRecentVersion((v) => v + 1);
   }
 
   const active = tabs.find((t) => t.id === activeId) ?? null;
@@ -311,7 +329,7 @@ function App() {
             }}
           />
         ) : (
-          <p className="empty">Open a PDF to start.</p>
+          <RecentFiles key={recentVersion} onOpen={openFromRecent} onPick={pickPdfs} />
         )}
       </main>
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}

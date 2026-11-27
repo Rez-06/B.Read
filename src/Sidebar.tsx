@@ -1,6 +1,9 @@
 import { useState } from "react";
 import Thumbnails from "./Thumbnails";
 import OutlinePanel from "./OutlinePanel";
+import MarksPanel from "./MarksPanel";
+import type { Highlight } from "./Highlights";
+import type { Pin } from "./StickyNotes";
 
 export default function Sidebar({
   docId,
@@ -9,6 +12,8 @@ export default function Sidebar({
   current,
   onSelect,
   mainBusyRef,
+  highlights = [],
+  pins = [],
 }: {
   docId: number;
   pageCount: number;
@@ -16,8 +21,11 @@ export default function Sidebar({
   current: number;
   onSelect: (index: number) => void;
   mainBusyRef: { current: boolean };
+  highlights?: Highlight[];
+  pins?: Pin[];
 }) {
-  const [tab, setTab] = useState<"pages" | "outline">("pages");
+  const [tab, setTab] = useState<"pages" | "outline" | "marks">("pages");
+  const marks = highlights.length + pins.length;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", flexShrink: 0 }}>
@@ -34,6 +42,12 @@ export default function Sidebar({
         >
           Outline
         </button>
+        <button
+          onClick={() => setTab("marks")}
+          style={{ background: tab === "marks" ? "var(--accent)" : undefined }}
+        >
+          Marks{marks > 0 ? ` (${marks})` : ""}
+        </button>
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
         {tab === "pages" ? (
@@ -45,8 +59,10 @@ export default function Sidebar({
             onSelect={onSelect}
             mainBusyRef={mainBusyRef}
           />
-        ) : (
+        ) : tab === "outline" ? (
           <OutlinePanel docId={docId} current={current} onGoTo={onSelect} />
+        ) : (
+          <MarksPanel highlights={highlights} pins={pins} current={current} onGoTo={onSelect} />
         )}
       </div>
     </div>

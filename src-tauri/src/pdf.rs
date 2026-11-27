@@ -338,7 +338,6 @@ pub fn document_outline(
     walk_outline(entry.document.bookmarks().root(), 0, &mut out);
     Ok(out)
 }
-
 fn same_file(a: &str, b: &str) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
@@ -346,7 +345,8 @@ fn same_file(a: &str, b: &str) -> bool {
     }
 }
 
-/// Writes a NEW pdf with the stored highlights drawn into the pages. The original is never modified.
+/// Writes a NEW pdf with the stored marks (highlights, underlines, strikethroughs) drawn into
+/// the pages. The original is never modified.
 #[tauri::command]
 pub fn export_with_highlights(
     id: u32,
@@ -386,22 +386,43 @@ pub fn export_with_highlights(
         let mut page = pages.get(*page_index as _).map_err(|e| e.to_string())?;
         let page_height = page.height().value;
         for ([left, top, width, height], color) in items {
-            let (r, g, b, a) = match color.as_str() {
-                "green" => (80, 220, 120, 90),
-                "pink" => (255, 105, 180, 90),
-                "blue" => (80, 160, 255, 90),
-                _ => (255, 213, 0, 100), // yellow
+            // The mark style is stored in the colour field: "u:" underline, "s:" strikethrough.
+            let (style, name) = if let Some(n) = color.strip_prefix("u:") {
+                ("underline", n)
+            } else if let Some(n) = color.strip_prefix("s:") {
+                ("strike", n)
+            } else {
+                ("highlight", color.as_str())
             };
-            let bottom = page_height - (top + height);
-            let rect = PdfRect::new_from_values(bottom, *left, bottom + height, left + width);
+            let (r, g, b) = match name {
+                "green" => (80, 220, 120),
+                "pink" => (255, 105, 180),
+                "blue" => (80, 160, 255),
+                _ => (255, 213, 0),
+            };
+
+            // Everything is measured from the top of the page, then flipped to PDF coordinates.
+            let (y_top, mark_height, alpha) = match style {
+                "underline" => {
+                    let t = (height * 0.07).max(0.8);
+                    (top + height * 0.88, t, 230u8)
+                }
+                "strike" => {
+                    let t = (height * 0.07).max(0.8);
+                    (top + height * 0.52 - t / 2.0, t, 230u8)
+                }
+                _ => (*top, *height, 100u8),
+            };
+            let bottom = page_height - (y_top + mark_height);
+            let rect = PdfRect::new_from_values(bottom, *left, bottom + mark_height, left + width);
             page.objects_mut()
-                .create_path_object_rect(rect, None, None, Some(PdfColor::new(r, g, b, a)))
+                .create_path_object_rect(rect, None, None, Some(PdfColor::new(r, g, b, alpha)))
                 .map_err(|e| e.to_string())?;
             count += 1;
         }
         page.regenerate_content().map_err(|e| e.to_string())?;
     }
     document.save_to_file(&out_path).map_err(|e| e.to_string())?;
-    eprintln!("[export] {count} highlight rectangles written to {out_path:?}");
+    eprintln!("[export] {count} mark rectangles written to {out_path:?}");
     Ok(count)
 }

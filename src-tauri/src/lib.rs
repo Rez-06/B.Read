@@ -103,7 +103,15 @@ pub fn run() {
             subtext::session_load,
             subtext::session_save,
             subtext::read_text_file,
-            subtext::subtext_pin_page
+            subtext::subtext_pin_page,
+            subtext::recent_list,
+            subtext::recent_add,
+            subtext::recent_remove,
+            subtext::recent_clear,
+            subtext::pin_list,
+            subtext::pin_add,
+            subtext::pin_update,
+            subtext::pin_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -18,7 +18,7 @@ Stack: Tauri 2 + Rust, React + TypeScript, pdfium-render 0.9.5 (pdfium.dll in sr
 - transcript import (.txt with optional # page N markers and times, and .srt), previewed before saving
 - pin transcript entries to the current page (⇥), moving the following entries that share the old page
 - keyboard shortcuts (Ctrl+O/W/Tab/F/G, F1 help screen); F5 and Ctrl+R blocked
-
+- underline and strikethrough, drawn from the same selection rectangles as highlights; sticky notes (placed pins with popover editor), stored in SQLite by fingerprint
 ## Architecture
 - Rust: src-tauri/src/pdf.rs (PDFium bound once in a OnceLock; DocRegistry = id -> open document; touch() recycles a document after 60 page touches), subtext.rs (SQLite: entries, highlights, session; file fingerprint), lib.rs (setup, single instance, launch args, commands).
 - Frontend: App.tsx (tabs, session, open-files), ContinuousView.tsx (main viewer), Toolbar.tsx, Sidebar.tsx (Thumbnails.tsx, OutlinePanel.tsx), SearchBar.tsx, MatchOverlay.tsx, TextLayer.tsx, SelectionBands.tsx, Highlights.tsx, ColorPicker.tsx, IconButton.tsx, SubtextPanel.tsx.

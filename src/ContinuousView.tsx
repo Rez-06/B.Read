@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Sidebar from "./Sidebar";
 import SearchBar from "./SearchBar";
@@ -8,6 +16,7 @@ import SubtextPanel from "./SubtextPanel";
 import { HighlightOverlay, useHighlights } from "./Highlights";
 import Toolbar from "./Toolbar";
 import { SelectionBand, useSelectionBands } from "./SelectionBands";
+import { NoteEditor, PinLayer, usePins, type EditorState } from "./StickyNotes";
 
 const GAP = 12; // px between pages
 const BASE = 96 / 72; // PDF points -> CSS px at 100% zoom
@@ -68,12 +77,15 @@ export default function ContinuousView({
   const [showSubtext, setShowSubtext] = useState(false);
   const [hlColor, setHlColor] = useState("yellow");
   const [hlMessage, setHlMessage] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const [editor, setEditor] = useState<EditorState | null>(null);
   const zoomRef = useRef(initialZoom);
   const scale = zoom * BASE; // PDF points -> CSS px
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
   const hl = useHighlights(docKey, scale);
   const selBands = useSelectionBands(scale);
+  const pins = usePins(docKey);
   const runHighlight = async (action: () => Promise<string | null>) => {
     const msg = await action();
     setHlMessage(msg);
@@ -329,6 +341,10 @@ export default function ContinuousView({
   }, []);
 
   const onKey = (e: { ctrlKey: boolean; key: string; preventDefault(): void }) => {
+    if (e.key === "Escape") {
+      setPlacing(false);
+      return;
+    }
     if (!e.ctrlKey) return;
     if (e.key === "=" || e.key === "+") {
       e.preventDefault();
@@ -355,6 +371,29 @@ export default function ContinuousView({
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomTo]);
 
+  const toggleNotePlacing = () => {
+    if (docKey === null) {
+      setHlMessage("Still identifying this file.");
+      setTimeout(() => setHlMessage(null), 3000);
+      return;
+    }
+    setPlacing((p) => !p);
+  };
+
+  // In placing mode, a click on a page drops a note there and opens the editor.
+  const placeNote = (e: ReactMouseEvent<HTMLDivElement>, page: number) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    setPlacing(false);
+    setEditor({
+      id: null,
+      page,
+      x: (e.clientX - box.left) / scale,
+      y: (e.clientY - box.top) / scale,
+      body: "",
+      anchor: { left: e.clientX, top: e.clientY },
+    });
+  };
+
   return (
     <div>
       <Toolbar
@@ -380,7 +419,11 @@ export default function ContinuousView({
         hlColor={hlColor}
         onHlColor={setHlColor}
         onHighlight={() => runHighlight(() => hl.add(hlColor))}
+        onUnderline={() => runHighlight(() => hl.add("u:" + hlColor))}
+        onStrike={() => runHighlight(() => hl.add("s:" + hlColor))}
         onUnhighlight={() => runHighlight(() => hl.remove())}
+        placingNote={placing}
+        onToggleNote={toggleNotePlacing}
         hlMessage={hlMessage}
         showSubtext={showSubtext}
         onToggleSubtext={() => setShowSubtext((s) => !s)}
@@ -396,13 +439,15 @@ export default function ContinuousView({
           <SubtextPanel docKey={docKey} current={current} pageCount={pageCount} onGoTo={goTo} />
         )}
         {showThumbs && (
-          <Sidebar
+                    <Sidebar
             docId={docId}
             pageCount={pageCount}
             firstPageSize={firstPageSize}
             current={current}
             onSelect={goTo}
             mainBusyRef={busyRef}
+            highlights={hl.all}
+            pins={pins.all}
           />
         )}
         <div
@@ -440,6 +485,7 @@ export default function ContinuousView({
                 <div
                   key={i}
                   data-page={i}
+                  onClick={placing ? (e) => placeNote(e, i) : undefined}
                   style={{
                     position: "absolute",
                     top: layout.tops[i],
@@ -453,6 +499,7 @@ export default function ContinuousView({
                     alignItems: "center",
                     justifyContent: "center",
                     fontSize: 14,
+                    cursor: placing ? "crosshair" : undefined,
                   }}
                 >
                   {entry ? (
@@ -478,12 +525,39 @@ export default function ContinuousView({
                     <SelectionBand rects={selBands.get(i)!} scale={scale} />
                   )}
                   {nearby && <TextLayer docId={docId} page={i} scale={scale} />}
+                  {nearby && pins.byPage.get(i) && (
+                    <PinLayer
+                      pins={pins.byPage.get(i)!}
+                      scale={scale}
+                      onOpen={(pin, rect) =>
+                        setEditor({
+                          id: pin.id,
+                          page: pin.page,
+                          x: pin.x,
+                          y: pin.y,
+                          body: pin.body,
+                          anchor: { left: rect.left, top: rect.top },
+                        })
+                      }
+                    />
+                  )}
                 </div>
               );
             })}
           </div>
         </div>
       </div>
+      {editor && docKey && (
+        <NoteEditor
+          key={`${editor.id ?? "new"}-${editor.page}-${editor.x}-${editor.y}`}
+          state={editor}
+          docKey={docKey}
+          onClose={(changed) => {
+            setEditor(null);
+            if (changed) pins.reload();
+          }}
+        />
+      )}
     </div>
   );
 }
