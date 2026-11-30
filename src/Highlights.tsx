@@ -11,13 +11,37 @@ export const COLORS: Record<string, string> = {
   blue: "rgba(80, 160, 255, 0.35)",
 };
 
-export type Group = { page: number; rects: Rect[]; text: string };
+const SOLID: Record<string, string> = {
+  yellow: "#ffd500",
+  green: "#50dc78",
+  pink: "#ff69b4",
+  blue: "#50a0ff",
+};
 
-/** Joins pieces on the same line into one bar, closing the gaps between words. */
-function mergeLines(rects: Rect[]): Rect[] {
+export type Group = { page: number; rects: Rect[]; text: string; rot: number };
+
+export type MarkStyle = "highlight" | "underline" | "strike";
+
+/** "green" = highlight, "u:green" = underline, "s90:blue" = strikethrough on 90-degree text. */
+export function parseMark(color: string): { style: MarkStyle; rot: number; name: string } {
+  const m = /^([us])(\d*):(.*)$/.exec(color);
+  if (!m) return { style: "highlight", rot: 0, name: color };
+  return {
+    style: m[1] === "u" ? "underline" : "strike",
+    rot: m[2] ? parseInt(m[2], 10) : 0,
+    name: m[3],
+  };
+}
+
+/** Joins pieces on the same line into one bar, closing the gaps between words.
+ *  For vertical text the lines are columns, so the rectangles are flipped, merged and flipped back. */
+function mergeLines(rects: Rect[], vertical: boolean): Rect[] {
+  const flip = (r: Rect): Rect => [r[1], r[0], r[3], r[2]];
+  const input = vertical ? rects.map(flip) : rects;
+
   type Line = { top: number; bottom: number; items: Rect[] };
   const lines: Line[] = [];
-  for (const r of rects) {
+  for (const r of input) {
     const top = r[1];
     const bottom = r[1] + r[3];
     const line = lines.find(
@@ -48,7 +72,7 @@ function mergeLines(rects: Rect[]): Rect[] {
     }
     out.push(cur);
   }
-  return out;
+  return vertical ? out.map(flip) : out;
 }
 
 /** Turns the current text selection into per-page rectangles in PDF points. */
@@ -59,7 +83,7 @@ export function readSelection(scale: number): Group[] {
   const root = range.commonAncestorContainer;
   const walkRoot = root.nodeType === Node.TEXT_NODE ? root.parentNode! : root;
   const walker = document.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT);
-  const groups = new Map<number, { rects: Rect[]; parts: string[] }>();
+  const groups = new Map<number, { rects: Rect[]; parts: string[]; rot: number }>();
   const pageBoxes = new Map<number, DOMRect>();
 
   while (walker.nextNode()) {
@@ -69,6 +93,8 @@ export function readSelection(scale: number): Group[] {
     const pageEl = seg?.closest<HTMLElement>("[data-page]");
     if (!seg || !pageEl) continue;
     const page = Number(pageEl.dataset.page);
+    const rot = Number(seg.dataset.rot ?? 0);
+    const vertical = rot === 90 || rot === 270;
 
     let start = 0;
     let end = node.data.length;
@@ -90,24 +116,31 @@ export function readSelection(scale: number): Group[] {
       box = pageEl.getBoundingClientRect();
       pageBoxes.set(page, box);
     }
-    // Vertical extent always comes from the PDF's own segment rectangle (the segment's box).
+    // The cross-direction extent always comes from the PDF's own rectangle (the segment's box).
     const segBox = seg.getBoundingClientRect();
     let left = segBox.left;
     let right = segBox.right;
+    let top = segBox.top;
+    let bottom = segBox.bottom;
     if (partial) {
-      // Selection stops inside this segment: the horizontal edge is an estimate.
-      const crs = Array.from(r.getClientRects()).filter((cr) => cr.width >= 0.5);
+      // Selection stops inside this segment: the edge along the text is an estimate.
+      const crs = Array.from(r.getClientRects()).filter((cr) => cr.width >= 0.5 && cr.height >= 0.5);
       if (crs.length === 0) continue;
-      left = Math.min(...crs.map((cr) => cr.left));
-      right = Math.max(...crs.map((cr) => cr.right));
+      if (vertical) {
+        top = Math.min(...crs.map((cr) => cr.top));
+        bottom = Math.max(...crs.map((cr) => cr.bottom));
+      } else {
+        left = Math.min(...crs.map((cr) => cr.left));
+        right = Math.max(...crs.map((cr) => cr.right));
+      }
     }
 
-    const g = groups.get(page) ?? { rects: [], parts: [] };
+    const g = groups.get(page) ?? { rects: [], parts: [], rot };
     g.rects.push([
       (left - box.left) / scale,
-      (segBox.top - box.top) / scale,
+      (top - box.top) / scale,
       (right - left) / scale,
-      segBox.height / scale,
+      (bottom - top) / scale,
     ]);
     g.parts.push(node.data.slice(start, end));
     groups.set(page, g);
@@ -115,7 +148,12 @@ export function readSelection(scale: number): Group[] {
 
   return [...groups.entries()]
     .filter(([, g]) => g.rects.length > 0)
-    .map(([page, g]) => ({ page, rects: mergeLines(g.rects), text: g.parts.join(" ").trim() }));
+    .map(([page, g]) => ({
+      page,
+      rects: mergeLines(g.rects, g.rot === 90 || g.rot === 270),
+      text: g.parts.join(" ").trim(),
+      rot: g.rot,
+    }));
 }
 
 function centreInside(a: Rect, b: Rect): boolean {
@@ -164,11 +202,13 @@ export function useHighlights(docKey: string | null, scale: number) {
       if (groups.length === 0) return "Select some text first.";
       try {
         for (const g of groups) {
+          // Underline/strikethrough remember which way the text runs: "u:green" -> "u90:green".
+          const stored = g.rot ? color.replace(/^([us]):/, (_, s: string) => `${s}${g.rot}:`) : color;
           await invoke("highlight_add", {
             docKey,
             page: g.page,
             rects: g.rects,
-            color,
+            color: stored,
             text: g.text,
           });
         }
@@ -208,12 +248,31 @@ export function useHighlights(docKey: string | null, scale: number) {
   return { byPage, add, remove, all: highlights };
 }
 
-const SOLID: Record<string, string> = {
-  yellow: "#ffd500",
-  green: "#50dc78",
-  pink: "#ff69b4",
-  blue: "#50a0ff",
-};
+/** A mark's box in CSS px. Highlights fill the text rectangle; underlines and strikethroughs are
+ *  thin bars along the text, on the correct side for the direction the text runs. */
+function markBox(style: MarkStyle, rot: number, rect: Rect, scale: number): [number, number, number, number] {
+  const [l, t, w, h] = rect.map((v) => v * scale) as Rect;
+  if (style === "highlight") return [l, t, w, h];
+  const vertical = rot === 90 || rot === 270;
+  const textHeight = vertical ? w : h;
+  const th = Math.max(1.5, textHeight * 0.07);
+  // Position across the text, as a fraction measured from the top of the letters.
+  const c = style === "underline" ? 0.915 : 0.52;
+  if (rot === 90) {
+    const xc = l + (1 - c) * w;
+    return [xc - th / 2, t, th, h];
+  }
+  if (rot === 270) {
+    const xc = l + c * w;
+    return [xc - th / 2, t, th, h];
+  }
+  if (rot === 180) {
+    const yc = t + (1 - c) * h;
+    return [l, yc - th / 2, w, th];
+  }
+  const yc = t + c * h;
+  return [l, yc - th / 2, w, th];
+}
 
 export function HighlightOverlay({
   rects,
@@ -224,41 +283,23 @@ export function HighlightOverlay({
   color: string;
   scale: number; // CSS px per PDF point
 }) {
-  const style = color.startsWith("u:") ? "underline" : color.startsWith("s:") ? "strike" : "highlight";
-  const name = style === "highlight" ? color : color.slice(2);
+  const { style, rot, name } = parseMark(color);
+  const fill = style === "highlight" ? (COLORS[name] ?? COLORS.yellow) : (SOLID[name] ?? SOLID.yellow);
 
   return (
     <>
-      {rects.map(([l, t, w, h], i) => {
-        if (style === "highlight") {
-          return (
-            <div
-              key={i}
-              style={{
-                position: "absolute",
-                left: l * scale,
-                top: t * scale,
-                width: w * scale,
-                height: h * scale,
-                background: COLORS[name] ?? COLORS.yellow,
-                pointerEvents: "none",
-              }}
-            />
-          );
-        }
-        const thickness = Math.max(1.5, h * scale * 0.07);
-        const lineTop =
-          style === "underline" ? (t + h * 0.88) * scale : (t + h * 0.52) * scale - thickness / 2;
+      {rects.map((rect, i) => {
+        const [l, t, w, h] = markBox(style, rot, rect, scale);
         return (
           <div
             key={i}
             style={{
               position: "absolute",
-              left: l * scale,
-              top: lineTop,
-              width: w * scale,
-              height: thickness,
-              background: SOLID[name] ?? SOLID.yellow,
+              left: l,
+              top: t,
+              width: w,
+              height: h,
+              background: fill,
               pointerEvents: "none",
             }}
           />

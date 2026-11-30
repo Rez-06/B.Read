@@ -9,6 +9,7 @@ export default function Sidebar({
   docId,
   pageCount,
   firstPageSize,
+  sizes = [],
   current,
   onSelect,
   mainBusyRef,
@@ -18,6 +19,7 @@ export default function Sidebar({
   docId: number;
   pageCount: number;
   firstPageSize: [number, number];
+  sizes?: [number, number][];
   current: number;
   onSelect: (index: number) => void;
   mainBusyRef: { current: boolean };
@@ -55,6 +57,7 @@ export default function Sidebar({
             docId={docId}
             pageCount={pageCount}
             firstPageSize={firstPageSize}
+            sizes={sizes}
             current={current}
             onSelect={onSelect}
             mainBusyRef={mainBusyRef}

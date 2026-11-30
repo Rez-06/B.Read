@@ -7,6 +7,15 @@ const LABEL = 20;
 const MAX_THUMBS = 40; // bitmaps kept in memory
 const BUFFER = 2; // extra rows rendered above/below the visible ones
 
+type Size = [number, number];
+type Entry = { bitmap: ImageBitmap; wPx: number };
+
+/** The largest size with the page's own shape that fits in the thumbnail box. */
+function fit(size: Size, boxW: number, boxH: number) {
+  const s = Math.min(boxW / size[0], boxH / size[1]);
+  return { w: Math.max(1, Math.round(size[0] * s)), h: Math.max(1, Math.round(size[1] * s)) };
+}
+
 function ThumbBitmap({ bitmap, width, height }: { bitmap: ImageBitmap; width: number; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -27,27 +36,34 @@ export default function Thumbnails({
   docId,
   pageCount,
   firstPageSize,
+  sizes = [],
   current,
   onSelect,
   mainBusyRef,
 }: {
   docId: number;
   pageCount: number;
-  firstPageSize: [number, number];
+  firstPageSize: Size;
+  sizes?: Size[];
   current: number;
   onSelect: (index: number) => void;
   mainBusyRef: { current: boolean };
 }) {
+  // Rows are a fixed height (the box fits page 1's shape); each page is fitted inside it.
   const thumbH = Math.round((THUMB_W * firstPageSize[1]) / firstPageSize[0]);
   const rowH = thumbH + LABEL + PAD * 2;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<[number, number]>([0, 10]);
   const rangeRef = useRef<[number, number]>([0, 10]);
-  const cacheRef = useRef(new Map<number, ImageBitmap>());
+  const cacheRef = useRef(new Map<number, Entry>());
   const [version, setVersion] = useState(0);
   const aliveRef = useRef(true);
   const loopRef = useRef(false);
+  const sizesRef = useRef(sizes);
+  sizesRef.current = sizes;
+
+  const sizeOf = (i: number): Size => sizesRef.current[i] ?? firstPageSize;
 
   const update = useCallback(() => {
     const el = scrollRef.current;
@@ -73,7 +89,7 @@ export default function Thumbnails({
     const cache = cacheRef.current;
     return () => {
       aliveRef.current = false;
-      cache.forEach((b) => b.close());
+      cache.forEach((e) => e.bitmap.close());
       cache.clear();
     };
   }, []);
@@ -101,9 +117,13 @@ export default function Thumbnails({
         }
         const [first, last] = rangeRef.current;
         let next = -1;
+        let wanted = 0;
         for (let i = first; i <= last; i++) {
-          if (!cache.has(i)) {
+          const w = Math.round(fit(sizeOf(i), THUMB_W, thumbH).w * window.devicePixelRatio);
+          const entry = cache.get(i);
+          if (!entry || entry.wPx !== w) {
             next = i;
+            wanted = w;
             break;
           }
         }
@@ -112,7 +132,7 @@ export default function Thumbnails({
         const buf = await invoke<ArrayBuffer>("render_page", {
           id: docId,
           pageIndex: next,
-          width: Math.round(THUMB_W * window.devicePixelRatio),
+          width: wanted,
         });
         const view = new DataView(buf);
         const w = view.getUint32(0, true);
@@ -124,13 +144,14 @@ export default function Thumbnails({
           bitmap.close();
           break;
         }
-        cache.set(next, bitmap);
+        cache.get(next)?.bitmap.close();
+        cache.set(next, { bitmap, wPx: wanted });
 
         const [f2, l2] = rangeRef.current;
         for (const key of cache.keys()) {
           if (cache.size <= MAX_THUMBS) break;
           if (key >= f2 && key <= l2) continue;
-          cache.get(key)!.close();
+          cache.get(key)!.bitmap.close();
           cache.delete(key);
         }
         setVersion((v) => v + 1);
@@ -140,11 +161,12 @@ export default function Thumbnails({
     } finally {
       loopRef.current = false;
     }
-  }, [docId, mainBusyRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docId, mainBusyRef, thumbH]);
 
   useEffect(() => {
     pump();
-  }, [pump, range, version]);
+  }, [pump, range, version, sizes]);
 
   const rows: number[] = [];
   for (let i = range[0]; i <= range[1]; i++) rows.push(i);
@@ -163,7 +185,8 @@ export default function Thumbnails({
     >
       <div style={{ position: "relative", height: pageCount * rowH }}>
         {rows.map((i) => {
-          const bitmap = cacheRef.current.get(i);
+          const entry = cacheRef.current.get(i);
+          const f = fit(sizeOf(i), THUMB_W, thumbH);
           return (
             <div
               key={i}
@@ -187,10 +210,14 @@ export default function Thumbnails({
                   width: THUMB_W,
                   height: thumbH,
                   margin: "0 auto",
-                  background: "#8a8a8a",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                {bitmap && <ThumbBitmap bitmap={bitmap} width={THUMB_W} height={thumbH} />}
+                <div style={{ width: f.w, height: f.h, background: "#8a8a8a" }}>
+                  {entry && <ThumbBitmap bitmap={entry.bitmap} width={f.w} height={f.h} />}
+                </div>
               </div>
               <div style={{ height: LABEL, lineHeight: `${LABEL}px` }}>{i + 1}</div>
             </div>

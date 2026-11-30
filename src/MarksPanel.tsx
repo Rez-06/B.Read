@@ -1,4 +1,4 @@
-import type { Highlight } from "./Highlights";
+import { parseMark, type Highlight } from "./Highlights";
 import type { Pin } from "./StickyNotes";
 
 export const MARKS_WIDTH = 240;
@@ -20,14 +20,13 @@ type Row = {
 };
 
 function describe(h: Highlight): Row {
-  const style = h.color.startsWith("u:") ? "underline" : h.color.startsWith("s:") ? "strike" : "highlight";
-  const name = style === "highlight" ? h.color : h.color.slice(2);
+  const m = parseMark(h.color);
   return {
     key: `h${h.id}`,
     page: h.page,
     order: h.id,
-    kind: style,
-    color: SOLID[name] ?? SOLID.yellow,
+    kind: m.style,
+    color: SOLID[m.name] ?? SOLID.yellow,
     text: h.text,
   };
 }

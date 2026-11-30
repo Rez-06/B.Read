@@ -448,6 +448,7 @@ export default function ContinuousView({
             mainBusyRef={busyRef}
             highlights={hl.all}
             pins={pins.all}
+            sizes={sizes}
           />
         )}
         <div

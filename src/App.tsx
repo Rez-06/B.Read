@@ -1,14 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Keyboard } from "lucide-react";
-import ContinuousView from "./ContinuousView";
+import ContinuousViewRaw from "./ContinuousView";
 import IconButton from "./IconButton";
 import ExportButton from "./ExportButton";
 import ShortcutsHelp from "./ShortcutsHelp";
 import RecentFiles from "./RecentFiles";
+import ErrorBoundary from "./ErrorBoundary";
 import "./styles.css";
+
+// A crash inside the document view shows a message there, and the tabs stay usable.
+function ContinuousView(props: ComponentProps<typeof ContinuousViewRaw>) {
+  return (
+    <ErrorBoundary title="This document view hit a problem">
+      <ContinuousViewRaw {...props} />
+    </ErrorBoundary>
+  );
+}
 
 type Tab = {
   id: number;
@@ -41,7 +51,7 @@ function focusById(id: string) {
   el?.select();
 }
 
-function App() {
+function AppInner() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +147,8 @@ function App() {
     if (restoredRef.current) return;
     restoredRef.current = true;
     (async () => {
+      // Start clean: after a reload the Rust side may still hold documents from before.
+      await invoke("close_all_pdfs").catch(() => {});
       try {
         const raw = await invoke<string | null>("session_load");
         if (raw) {
@@ -337,4 +349,11 @@ function App() {
   );
 }
 
-export default App;
+// A crash anywhere in the app shows a message with a Reload button, not a blank window.
+export default function App() {
+  return (
+    <ErrorBoundary title="B.Read hit a problem" fullScreen>
+      <AppInner />
+    </ErrorBoundary>
+  );
+}
